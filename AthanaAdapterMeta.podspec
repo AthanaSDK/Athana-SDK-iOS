@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'AthanaAdapterMeta'
-  s.version          = '2.0.0'
+  s.version          = '2.0.1'
   s.summary          = 'Athana SDK - Adapter - Meta'
   s.homepage         = 'https://athana.inonesdk.com'
   s.authors          = 'CWJoy'

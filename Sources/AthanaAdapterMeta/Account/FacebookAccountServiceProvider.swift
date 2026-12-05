@@ -41,16 +41,25 @@ public class FacebookAccountServiceProvider: AccountServiceProvider {
     
     public func currentUser() async -> AccountInfo? {
         do {
-            let info = try AccountRepository.shared.getAccountInfo()
-            if (info == nil) {
+            guard let info = try AccountRepository.shared.getAccountInfo() else {
                 return nil
             }
-            let token = AccessToken.current
-            if (token == nil || token?.isExpired == true) {
-                AccountRepository.shared.clean()
-                return nil
+
+            if let accessToken = AccessToken.current, !accessToken.isExpired {
+                return info
             }
-            return info
+
+            if let authToken = AuthenticationToken.current,
+               let claims = authToken.claims(),
+               Date().timeIntervalSince1970 < claims.exp {
+                return info
+            }
+
+            LoggingService.shared.warn(
+                tag: AccountService.TAG,
+                message: "[\(name)] No valid Facebook token. Treat as not signed in."
+            )
+            return nil
         } catch {
             LoggingService.shared.warn(tag: AccountService.TAG, message: "[\(name)] Failed to currentUser.", error: error)
             return nil
@@ -100,11 +109,22 @@ public class FacebookAccountServiceProvider: AccountServiceProvider {
                 case .cancelled:
                     continuation.resume(throwing: AthanaError(.SDK_USER_CANCELLED, message: "Cancelled"))
                     break
-                case .success(granted: let granted, declined: let declined, token: let token):
-                    continuation.resume(returning: self.getAccountInfoBy(
+                case .success(granted: _, declined: _, token: let token):
+                    let account = self.getAccountInfoBy(
                         accessToken: token,
                         nonce: nonce
-                    ))
+                    )
+                    if nonce != nil {
+                        guard let openId = account.triOpenId, !openId.isEmpty,
+                              let triToken = account.triAccessToken, !triToken.isEmpty else {
+                            continuation.resume(throwing: AthanaError(
+                                .SDK_REQUEST_ERROR,
+                                message: "Failed to get Facebook limited login credentials"
+                            ))
+                            return
+                        }
+                    }
+                    continuation.resume(returning: account)
                     break
                 }
             }
@@ -122,7 +142,8 @@ public class FacebookAccountServiceProvider: AccountServiceProvider {
     ) -> AccountInfo {
         if nonce != nil {
             let token = AuthenticationToken.current
-            let openId = Profile.current?.userID
+            let claims = token?.claims()
+            let openId = Profile.current?.userID ?? claims?.sub
             return AccountInfo(
                 userId: 0,
                 accessToken: "",
@@ -131,10 +152,10 @@ public class FacebookAccountServiceProvider: AccountServiceProvider {
                 triAccessToken: token?.tokenString,
                 triNonce: nonce,
                 userProperty: UserProperty(
-                    nickname: Profile.current?.name,
-                    email: Profile.current?.email,
+                    nickname: Profile.current?.name ?? claims?.name,
+                    email: Profile.current?.email ?? claims?.email,
                     phone: nil,
-                    avatarUrl: Profile.current?.imageURL?.absoluteString,
+                    avatarUrl: Profile.current?.imageURL?.absoluteString ?? claims?.picture,
                     extra: nil
                 )
             )
